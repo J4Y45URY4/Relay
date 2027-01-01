@@ -3,13 +3,13 @@ const icons={settings:'M10 2h4l.8 2.5 2 .9 2.5-1.1 2 3.5-2 2 .2 2.2 1.8 1.8-1.8 
 const icon=k=>'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="'+icons[k]+'"/></svg>'
 document.querySelectorAll('[data-icon]').forEach(b=>b.insertAdjacentHTML('afterbegin',icon(b.dataset.icon)))
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const canvas=$('#sky'),ctx=canvas.getContext('2d')
+const canvas=$('#sky')
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 // Finite-support metaballs. All drops contribute to one height field before
 // shading, so a narrowing bridge has continuous highlights on both sides.
 const pointer={x:0,y:0,active:false}
-const masses=[]
-let field,curvature,pixels,lastPaint=0,animation=0
+
+let lastPaint=0,animation=0
 function track(e){
  if(reduced.matches)return
  pointer.x=e.clientX/innerWidth
@@ -24,102 +24,34 @@ for(const event of ['blur','pointercancel','pointerleave']){
 }
 document.documentElement.addEventListener('pointerleave',()=>pointer.active=false)
 
-function addMass(id,x,y,r,dt){
- const w=canvas.width,h=canvas.height
- const m=masses[id]??={x,y,r,vx:0,vy:0}
- const px=pointer.x*w,py=pointer.y*h
- if(pointer.active){
-  const dx=px-x,dy=py-y
-  const range=Math.min(w*.38,h*.51)+r
-  const pull=Math.max(0,1-(dx*dx+dy*dy)/(range*range))**2
-  x+=dx*pull*.77
-  y+=dy*pull*.77
- }
- // Damped springs retain momentum after direction changes.
- const k=39,drag=8.7
- for(let n=0;n<3;n++){
-  const step=dt/3
-  m.vx+=((x-m.x)*k-drag*m.vx)*step
-  m.vy+=((y-m.y)*k-drag*m.vy)*step
-  m.x+=m.vx*step
-  m.y+=m.vy*step
- }
- m.r+=(r-m.r)*(1-Math.exp(-dt*9))
- if(m.r<.6)return
- const radius=m.r*1.85,inv=1/(radius*radius)
- const left=Math.max(0,Math.floor(m.x-radius)),right=Math.min(w,Math.ceil(m.x+radius))
- const bottom=Math.min(h,Math.ceil(m.y+radius))
- for(let j=Math.max(0,Math.floor(m.y-radius));j<bottom;j++){
-  const row=1-(j-m.y)**2*inv
-  for(let i=left;i<right;i++){
-   const z=row-(i-m.x)**2*inv
-   if(z>0){const p=j*w+i,weight=z*z*z;field[p]+=weight;curvature[p]+=weight/radius}
-  }
- }
+let painter,skyWorker,waiting=false
+if(canvas.transferControlToOffscreen&&window.Worker){
+ try{
+  skyWorker=new Worker('/sky.js')
+  const offscreen=canvas.transferControlToOffscreen()
+  skyWorker.onmessage=()=>{waiting=false}
+  skyWorker.postMessage({canvas:offscreen,width:innerWidth,height:innerHeight,time:0,pointer},[offscreen])
+ }catch{skyWorker?.terminate();skyWorker=null}
 }
-
-function ambient(now){
- const scale=Math.min(1.35,Math.sqrt(520000/(innerWidth*innerHeight)))
- const w=Math.round(innerWidth*scale),h=Math.round(innerHeight*scale)
- if(!field||canvas.width!==w||canvas.height!==h){
-  canvas.width=w;canvas.height=h
-  field=new Float32Array(w*h);curvature=new Float32Array(w*h)
-  pixels=ctx.createImageData(w,h)
-  masses.length=0
- }
- const dt=Math.max(.001,Math.min(.05,(now-lastPaint)/1000))
- lastPaint=now
- const t=now*.00069,r=Math.min(.177*w,.24*h)
- field.fill(0);curvature.fill(0)
- for(let side=0;side<2;side++){
-  const a=t+side*3.6,dir=side?-1:1
-  const x=w*side+dir*r*(.31+.16*Math.sin(.85*a))
-  const y=h*(side?.41:.59)+r*.38*Math.cos(.77*a)
-  const id=side*5
-  addMass(id,x,y,r,dt)
-  addMass(id+1,x+dir*r*(.64+.3*Math.cos(a)),y+r*.78*Math.sin(.91*a),r*.62,dt)
-  addMass(id+2,x+dir*r*(1.36+.48*Math.sin(a*1.54)),y+r*.98*Math.cos(a*1.28),r*.32,dt)
-  addMass(id+3,x+dir*r*(.83+.5*Math.cos(a*1.2)),y-r*(1.27+.49*Math.sin(a*1.29)),r*.24,dt)
-  addMass(id+4,x+dir*r*(1.32+.37*Math.sin(a*1.15)),y+r*(1.02+.59*Math.cos(1.52*a)),r*.14,dt)
- }
- const data=pixels.data
- // Surface normals from the field slope. The shallower rim picks up a
- // cool reflection; a broad softbox and a narrow glint move over the dome.
- for(let j=0;j<h;j++){
-  for(let i=0;i<w;i++){
-   const p=j*w+i,q=p*4,v=field[p]
-   if(v<.31){data[q+3]=0;continue}
-   const dx=field[i?p-1:p]-field[i<w-1?p+1:p]
-   const dy=field[j?p-w:p]-field[j<h-1?p+w:p]
-   const len=Math.sqrt(dx*dx+dy*dy)+.00001
-   const depth=Math.max(0,v-.35)
-   const slope=curvature[p]*5.6;const tilt=len/Math.sqrt(len*len+depth*slope*slope)
-   const nx=dx/len*tilt,ny=dy/len*tilt,nz=Math.sqrt(Math.max(0,1-tilt*tilt))
-   const violet=Math.min(1,Math.max(0,(i/w-.25)*2))
-   const light=Math.max(0,-.48*nx-.72*ny+.50*nz)
-   const broad=light*light*light*light,p8=broad*broad,p16=p8*p8,glint=p16*p16*broad
-   const s2=tilt*tilt,s4=s2*s2,s8=s4*s4,rim=s8*s8*s2
-   const shine=Math.max(0,.38*nx+.88*ny+.27*nz),cube=shine*shine*shine,bounce=cube*cube
-   const edge=85*rim+130*glint
-   data[q]=13+violet*45+broad*(32+74*violet)+edge+bounce*(24+116*violet)
-   data[q+1]=27-12*violet+broad*(151-69*violet)+edge+bounce*(151-99*violet)
-   data[q+2]=95+26*violet+broad*156+edge+bounce*170+28*tilt
-   data[q+3]=Math.min(234,234*(.5+(v-.35)/Math.min(.08,len*.68+.001)))
-  }
- }
- ctx.putImageData(pixels,0,0)
-}
+if(!skyWorker)painter=skyRenderer(canvas,pointer)
 function animateSky(now){
- if(now-lastPaint>=30)ambient(now)
- animation=requestAnimationFrame(animateSky)
+ const interval=document.body.classList.contains('sending')?80:skyWorker?32:48
+ if(!waiting&&now-lastPaint>=interval){
+  lastPaint=now
+  if(skyWorker){
+   waiting=true
+   skyWorker.postMessage({time:now,width:innerWidth,height:innerHeight,pointer})
+  }else painter(now,innerWidth,innerHeight)
+ }
+ if(!reduced.matches&&!document.hidden)animation=requestAnimationFrame(animateSky)
 }
 function resetSky(){
  cancelAnimationFrame(animation)
  pointer.active=false
- masses.length=0
- ambient(reduced.matches?0:performance.now())
- if(!reduced.matches)animation=requestAnimationFrame(animateSky)
+ lastPaint=-100
+ animateSky(performance.now())
 }
+document.addEventListener('visibilitychange',resetSky)
 reduced.onchange=resetSky
 window.onresize=resetSky
 resetSky()
@@ -207,7 +139,7 @@ async function refresh(){
  $('.status').classList.add('offline');$('#status').textContent='Reconnecting'
  }
 }
-const direct=window.RelayDirect?.({$,name,phone,render,show,modal,toast,copy})
+const direct=window.RelayDirect?.({$,name,phone,render,show,modal,toast,copy,drainUploads})
 if(!direct){refresh();setInterval(refresh,2000)}
 function render(){
  const {devices,me,items}=state
@@ -301,46 +233,104 @@ $('#send').onclick=async()=>{
  const area=$('#clip textarea')
  if(!area.value)return area.focus()
  if(direct&&!direct.ready($('#target').value))return
+ const draft=area.value
+ $('#send').disabled=true
  const finish=fluid('send',$('#target').value)
  try{
   if(direct)await direct.text(area.value,$('#target').value)
   else await api('text?to='+$('#target').value,{text:area.value})
-  finish?.(true);area.value='';toast('Text shared');refresh()
- }catch(err){finish?.(false);toast(direct?err.message:'Could not share text')}
+  finish?.(true);if(area.value===draft)area.value='';toast('Text shared');refresh()
+ }catch(err){finish?.(false);toast(direct?err.message:'Could not share text')}finally{$('#send').disabled=false}
 }
 $('#browse').onclick=()=>{if(!direct||direct.ready($('#target').value))$('#picker').click()}
 const pasteKeys=/Mac|iPhone|iPad/.test(navigator.platform)?'⌘V':'Ctrl+V'
 $('#paste').title='Paste files ('+pasteKeys+')'
-$('#paste').onclick=()=>{
- if(direct&&!direct.ready($('#target').value))return
- if(!$('#progress').hidden)return toast('Wait for the current upload to finish')
- const hint=matchMedia('(pointer: coarse)').matches?'Touch and hold the box, then tap Paste.':'Press '+pasteKeys+' here or directly on the Files tab.'
- show('<h2>Paste files</h2><p>'+hint+' Pasted files will be sent to <b>'+esc($('#target').selectedOptions[0].textContent)+'</b>.</p><textarea id="pasteArea" aria-label="Paste files here" placeholder="Paste files or a screenshot"></textarea><p id="pasteNote" role="status"></p>')
- $('#pasteArea').focus()
-}
-// Native paste events expose File objects even on local HTTP connections.
-document.addEventListener('paste',e=>{
- const area=$('#pasteArea')
- const inPrompt=modal.open&&area&&e.target===area
- if(!inPrompt&&(modal.open||$('#drop').hidden||e.target.isContentEditable||e.target.closest('input,textarea')))return
- e.preventDefault()
- const files=Array.from(e.clipboardData?.files||[])
- if(!files.length){
-  const message='No file found. Try Choose files, or use Clipboard for text.'
-  if(inPrompt)$('#pasteNote').textContent=message
-  else toast(message)
-  return
+function pastedText(text){
+ if(!text)return false
+ const area=$('#clip textarea')
+ tab(true)
+ area.focus()
+ if(area.value&&area.value!==text){
+  toast('Your draft is still here. Paste into it to insert text.')
+  return true
  }
- if(inPrompt)modal.close()
- if(!$('#progress').hidden)return toast('Wait for the current upload to finish')
- upload(files)
+ area.value=text
+ toast('Text pasted · Press Send text to share')
+ return true
+}
+let pasteAttempt=0
+$('#paste').onclick=async()=>{
+ const attempt=++pasteAttempt
+ const recipient=$('#target').value
+ // Browser clipboard.read is best for screenshots. Native paste also supports
+ // arbitrary files copied from Explorer, even without clipboard permissions.
+ if(navigator.clipboard?.read){
+  try{
+   const entries=await navigator.clipboard.read()
+   const files=[]
+   let text=''
+   for(const entry of entries){
+    const type=entry.types.find(t=>t.startsWith('image/')||t==='application/pdf')
+    if(type){
+     const blob=await entry.getType(type)
+     const ext=type.split('/')[1].replace(/[^a-z0-9]/gi,'')
+     files.push(new File([blob],blob.name||'Paste-'+Date.now()+'-'+(files.length+1)+'.'+ext,{type}))
+    }else if(entry.types.includes('text/plain'))text=await (await entry.getType('text/plain')).text()
+   }
+   if(attempt!==pasteAttempt||modal.open||$('#drop').hidden)return
+   if(files.length)return upload(files,recipient)
+   if(pastedText(text))return
+  }catch{}
+ }
+ if(attempt!==pasteAttempt||modal.open||$('#drop').hidden)return
+ const hint=matchMedia('(pointer: coarse)').matches?'Touch and hold the box, then tap Paste.':'Press '+pasteKeys+' here or directly on the Files tab.'
+ show('<h2>Paste files</h2><p>'+hint+' Pasted files will be sent to <b>'+esc($('#target').selectedOptions[0].textContent)+'</b>.</p><textarea id="pasteArea" aria-label="Paste files here" placeholder="Paste files, screenshots or text"></textarea><p id="pasteNote" role="status"></p><button id="pickInstead">Choose files instead</button>')
+ $('#pasteArea').focus()
+ $('#pickInstead').onclick=()=>{modal.close();$('#picker').click()}
+}
+document.addEventListener('paste',e=>{
+ const inPrompt=modal.open&&e.target===$('#pasteArea')
+ if(modal.open&&!inPrompt)return
+ const data=e.clipboardData
+ const files=Array.from(data?.files||[])
+ if(!files.length)for(const item of Array.from(data?.items||[])){
+  if(item.kind==='file'){
+   const file=item.getAsFile()
+   if(file)files.push(file)
+  }
+ }
+ if(!inPrompt&&(e.target.isContentEditable||e.target.closest?.('input,textarea')))return
+ e.preventDefault()
+ pasteAttempt++
+ if(files.length){
+  if(inPrompt)modal.close()
+  return upload(files)
+ }
+ const text=data?.getData('text/plain')
+ if(text){
+  if(inPrompt)modal.close()
+  return pastedText(text)
+ }
+ const message='No file available. Try Choose files instead.'
+ if(inPrompt)$('#pasteNote').textContent=message
+ else toast(message)
 })
 $('#picker').onchange=e=>{upload([...e.target.files]);e.target.value=''}
 window.ondragover=e=>{e.preventDefault();tab(false);$('#drop').classList.add('hover')}
 window.ondragleave=()=>$('#drop').classList.remove('hover')
 window.ondrop=e=>{e.preventDefault();$('#drop').classList.remove('hover');upload([...e.dataTransfer.files])}
-async function upload(files){
- const bar=$('#progress'),to=$('#target').value
+const pendingFiles=[]
+function upload(files,to=$('#target').value){
+ if(!files.length)return
+ if(!state?.me?.id)return toast('Still connecting. Please paste again when connected.')
+ pendingFiles.push({files,to})
+ if(!$('#progress').hidden)return toast('Queued '+files.length+' more file(s)')
+ drainUploads()
+}
+async function drainUploads(){
+ if(!pendingFiles.length||!$('#progress').hidden)return
+ const {files,to}=pendingFiles.shift()
+ const bar=$('#progress')
  if(!bar.hidden||!files.length)return
  if(direct&&!direct.ready(to))return
  bar.hidden=false
@@ -365,7 +355,7 @@ async function upload(files){
  }
  finish?.(true);toast('Files shared')
  }catch(err){finish?.(false);toast(direct?err.message:'Transfer interrupted')}
- finally{bar.hidden=true;document.body.classList.remove('sending')}
+ finally{bar.hidden=true;document.body.classList.remove('sending');drainUploads()}
 }
 
 // Draw droplets in the hero's coordinate space, following the live device positions.
@@ -456,4 +446,3 @@ if(direct){
  $('#drop p').textContent='Share files in original quality'
  direct.start()
 }
-

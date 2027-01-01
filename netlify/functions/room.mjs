@@ -102,8 +102,10 @@ export default async function handler(req,context){
     data=await change(store,key,d=>{auth(d).seen=now;d.updated=now;return d})
    }
    const info=({id,name,phone})=>({id,name,phone})
+   const items=data.items.filter(x=>now-x.time<hour&&visible(x,user))
+   const changed=body.last!==items[0]?.id||body.count!==items.length
    return reply({me:info(user),devices:data.members.filter(x=>x.id===user.id||now-x.seen<40000).map(info),
-    items:data.items.filter(x=>now-x.time<hour&&visible(x,user))})
+    items:changed?items:undefined})
   }
   if(action==='invite'){
    for(let i=0;i<10;i++){
@@ -125,7 +127,7 @@ export default async function handler(req,context){
    const bytes=await req.arrayBuffer()
    check(bytes.byteLength>28&&bytes.byteLength<=partSize+28)
    const object='parts/'+room+'/'+user.id+'/'+upload+'/'+n
-   await Promise.all([store.set(object,bytes,{onlyIfNew:true}),store.setJSON('expires/'+room+'/'+user.id+'/'+upload,{expires:now+3600000})])
+   await Promise.all([store.set(object,bytes,{onlyIfNew:true}),n%16===0&&store.setJSON('expires/'+room+'/'+user.id+'/'+upload,{expires:now+3600000})])
    return reply({ok:true})
   }
   if(action==='get'){

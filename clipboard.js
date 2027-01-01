@@ -31,11 +31,11 @@ async function main(){
    if(!online)console.log('Connected. Waiting for your iPhone.')
    online=true
    if(item.id&&item.id!==last&&item.time>=start&&typeof item.text==='string'){
-    console.log(await write(item.text)?'Copied to Windows':'Copy failed. Open Activity in Relay.')
-    last=item.id
+    if(await write(item.text)){last=item.id;console.log('Copied to Windows')}
+    else console.log('Clipboard busy. Retrying…')
    }
   }catch{if(online)console.log('Connection lost. Retrying…');online=false}
-  await wait(online?3500:12000)
+  await wait(online?1250:8000)
  }
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1})

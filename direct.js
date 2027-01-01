@@ -18,7 +18,7 @@ async function clearOld(){
   }
  }catch{}
 }
-window.RelayDirect=({$,name,phone,render,show,modal,toast,copy})=>{
+window.RelayDirect=({$,name,phone,render,show,modal,toast,copy,drainUploads})=>{
  const state={me:{id:'',name,phone},items:[],devices:[]}
  let session=JSON.parse(localStorage.getItem(storage)||'null')
  let timer,sequence=0,uploading=false
@@ -39,17 +39,18 @@ window.RelayDirect=({$,name,phone,render,show,modal,toast,copy})=>{
  }
  function schedule(){
   clearTimeout(timer)
-  if(session&&!document.hidden)timer=setTimeout(sync,state.devices.length>1||localStorage.getItem(autoKey)==='yes'?4000:9000)
+  if(session&&!document.hidden)timer=setTimeout(sync,localStorage.getItem(autoKey)==='yes'?1200:state.devices.length>1?2000:5000)
  }
  async function sync(){
   if(!session)return
   const run=++sequence
   try{
-   const result=await api('state')
+   const result=await api('state',{last:state.items[0]?.id,count:state.items.length})
    if(sequence!==run)return
    Object.assign(state,result)
    $('.status').classList.remove('offline')
    $('#status').textContent='Connected'
+   if(!result.items){initialized=true;render();return}
    for(const [id,d] of downloads){
     if(!state.items.some(x=>x.id===id)){URL.revokeObjectURL(d.url);release(d.key);downloads.delete(id)}
    }
@@ -72,6 +73,7 @@ window.RelayDirect=({$,name,phone,render,show,modal,toast,copy})=>{
  async function enter(pin){
   const next=await api(pin?'join':'create',{pin,name,phone})
   session=next
+  state.items=[];seen.clear();initialized=false
   localStorage.setItem(storage,JSON.stringify(next))
   localStorage.removeItem(autoKey)
   history.replaceState(null,'','/')
@@ -150,17 +152,17 @@ window.RelayDirect=({$,name,phone,render,show,modal,toast,copy})=>{
      $('progress').value=done/file.size
     }
    }
-   await Promise.all([part(),part(),part()])
+   await Promise.all(Array.from({length:phone?3:5},part))
    const {id}=await api('file',{upload,fileKey,to,name:file.name,size:file.size},signal)
    downloads.set(id,{url:URL.createObjectURL(file)})
-   await sync()
+   sync()
   }finally{controller.abort();uploading=false}
  }
  async function retry(fn,signal){
   for(let attempt=0;;attempt++){
    try{return await fn()}catch(e){
-    if(signal.aborted||attempt>=2||e.status<500)throw e
-    await pause(500*(attempt+1))
+    if(signal.aborted||attempt>=3||(e.status<500&&e.status!==429))throw e
+    await pause((e.status===429?3000:400)*2**attempt)
    }
   }
  }
@@ -190,9 +192,20 @@ window.RelayDirect=({$,name,phone,render,show,modal,toast,copy})=>{
    worker.postMessage({type:'start',size:item.size,key:random()})
    await ready
    const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(item.fileKey),c=>c.charCodeAt(0)),'AES-GCM',false,['decrypt'])
-   for(let n=0;n*chunkSize<item.size;n++){
-    const bytes=await retry(()=>api('get&n='+n,{id:item.id},signal),signal)
-    const block=await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(bytes,0,12),additionalData:label(item.upload,n)},key,bytes.slice(12))
+   const total=Math.ceil(item.size/chunkSize),windowSize=phone?3:5
+   const pending=new Map()
+   function preload(n){
+    if(n>=total)return
+    pending.set(n,retry(()=>api('get&n='+n,{id:item.id},signal),signal)
+     .then(bytes=>crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(bytes,0,12),additionalData:label(item.upload,n)},key,new Uint8Array(bytes,12)))
+     .catch(error=>({error})))
+   }
+   for(let n=0;n<windowSize;n++)preload(n)
+   for(let n=0;n<total;n++){
+    const block=await pending.get(n)
+    pending.delete(n)
+    if(block.error)throw block.error
+    preload(n+windowSize)
     signal.throwIfAborted()
     ready=receive()
     worker.postMessage(block,[block])
@@ -207,19 +220,20 @@ window.RelayDirect=({$,name,phone,render,show,modal,toast,copy})=>{
    item.url=url
    link.href=url;link.onclick=null
    bindDownloads()
-   link.click()
+   const save=document.createElement('a')
+   save.href=url;save.download=item.name
+   document.body.append(save);save.click();save.remove()
    toast('Download ready · Tap Save again if needed')
   }catch(err){
    worker.postMessage({type:'cancel'})
    toast(signal.aborted?'Download cancelled':err.message)
-  }finally{bar.hidden=true}
+  }finally{controller.abort();bar.hidden=true;drainUploads()}
  }
  document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(timer);else sync()})
  window.addEventListener('pagehide',e=>{if(!e.persisted)for(const d of downloads.values())release(d.key)})
  return {state,start,pair,shortcut,file,join,
-  ready(){return !!session},
+  ready(){if(!session)toast('Still connecting. Please try again.');return !!session},
   async rename(value){await api('rename',{name:value});await sync()},
-  async text(text,to){await api('text',{text,to});await sync()}
+  async text(text,to){await api('text',{text,to});sync()}
  }
 }
-

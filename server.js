@@ -42,7 +42,7 @@ function prune(){
 setInterval(prune,30000).unref()
 process.on('exit',()=>fs.rmSync(dir,{recursive:true,force:true}))
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>process.exit())
-const assets={'/':'index.html','/style.css':'style.css','/app.js':'app.js'}
+const assets={'/':'index.html','/style.css':'style.css','/sky.js':'sky.js','/app.js':'app.js'}
 http.createServer(async(req,res)=>{
  try{
  const host=req.headers.host

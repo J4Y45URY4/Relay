@@ -20,18 +20,17 @@ server.stderr.pipe(process.stderr)
  await pc.mouse.move(410,390,{steps:6})
  await pc.waitForTimeout(350)
  await pc.screenshot({path:'preview-pull.png'})
- assert.ok(await pc.evaluate(()=>masses.length===10&&Math.abs(pointer.x-410/1280)<.015))
-  // Confirm a liquid bridge appears between nearby drops and breaks at distance.
- const bridge=await pc.evaluate(()=>{
-  const x=canvas.width/2,y=Math.floor(canvas.height/2)
+ assert.ok(await pc.evaluate(()=>!!skyWorker&&Math.abs(pointer.x-410/1280)<.015))
+ // Check that a nearby pair forms a liquid bridge and a distant pair separates.
+ const bridge=await pc.evaluate(async()=>{
   function midpoint(gap){
-   field.fill(0);curvature.fill(0);masses.length=0;pointer.active=false
-   addMass(0,x-gap,y,40,.03);addMass(1,x+gap,y,40,.03)
-   return field[y*canvas.width+Math.floor(x)]
+   const draw=skyRenderer(document.createElement('canvas'),{active:false})
+   draw(0,600,600)
+   draw.addMass(10,300-gap,300,40,.03)
+   draw.addMass(11,300+gap,300,40,.03)
+   return draw.sample(300,300)
   }
-  const values=[midpoint(46),midpoint(60)]
-  resetSky()
-  return values
+  return [midpoint(46),midpoint(60)]
  })
  assert.ok(bridge[0]>.35&&bridge[1]<.31)
  await pc.click('#pair')
@@ -80,18 +79,34 @@ server.stderr.pipe(process.stderr)
   },names)
  }
  await paste(['first.bin','second.bin'])
+ await paste(['queued.bin'])
+ await pc.waitForFunction(()=>state.items.some(x=>x.name==='queued.bin'))
  await pc.waitForFunction(()=>state.items.some(x=>x.name==='second.bin'))
+ await pc.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{read:async()=>{throw Error('Permission denied')}}}))
  await pc.click('#paste')
  await paste([])
  await pc.waitForFunction(()=>document.querySelector('#pasteNote').textContent.includes('No file'))
  await paste(['prompt.bin'])
  await mobile.waitForFunction(()=>state.items.some(x=>x.name==='prompt.bin'))
- for(const name of ['first.bin','second.bin','prompt.bin']){
+ for(const name of ['first.bin','second.bin','queued.bin','prompt.bin']){
   const item=await mobile.evaluate(name=>state.items.find(x=>x.name===name),name)
   assert.equal(item.to,recipient)
   const download=await mobile.request.get('http://127.0.0.1:4783/file?id='+item.id)
   assert.deepEqual(await download.body(),Buffer.from([0,1,255,60]))
  }
+ await pc.evaluate(()=>{
+  navigator.clipboard.read=async()=>[{types:['image/png'],getType:async()=>new Blob([new Uint8Array([1,2,3])],{type:'image/png'})}]
+ })
+ await pc.click('#paste')
+ await pc.waitForFunction(()=>state.items.some(x=>x.name?.endsWith('.png')&&x.size===3))
+ await pc.evaluate(()=>{
+  const data=new DataTransfer()
+  data.setData('text/plain','Unsent draft')
+  document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+ })
+ assert.equal(await pc.inputValue('#clip textarea'),'Unsent draft')
+ assert.ok(await pc.isVisible('#clip'))
+ assert.ok(await pc.evaluate(()=>!state.items.some(x=>x.text==='Unsent draft')))
  console.log('Passed pairing, transfers, clipboard isolation and multi-file paste checks')
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>server.kill())
