@@ -134,3 +134,7 @@ main{min-height:calc(100svh - 143px)}
 @media(max-width:850px){
  body:has(#nl-badge-frame) .hero{padding-bottom:86px}
 }
+.routes{display:flex;align-items:baseline;justify-content:center;gap:12px;flex-wrap:wrap}
+#nearby{font-size:13px;padding:7px 14px;background:#ffffff12;border:1px solid #ffffff28;max-width:190px;overflow-wrap:anywhere}
+#nearby:is(:hover,.requested){background:#426ed2}
+#nearby.linked{color:#7cfcce;background:#1758498c}

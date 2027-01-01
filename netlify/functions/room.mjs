@@ -69,6 +69,18 @@ export default async function handler(req,context){
    check(user,401)
    return user
   }
+  if(action==='nearby'){
+   await change(store,key,d=>{
+    const user=auth(d)
+    const peer=d.members.find(x=>x.id===body.to)
+    check(peer&&peer!==user)
+    check(!body.sdp||(typeof body.sdp==='string'&&body.sdp.length<=16000))
+    check(!body.nonce||valid(body.nonce))
+    user.nearby=body.nonce?{to:peer.id,nonce:body.nonce,reply:valid(body.reply)?body.reply:null,sdp:body.sdp||'',time:now}:null
+    user.seen=now
+   })
+   return reply({ok:true})
+  }
   if(hook||action==='text'||action==='file'||action==='rename'||action==='rotate'){
    if(action==='file'&&valid(body.upload)){
     const owner=auth(await store.get(key,{type:'json'}))
@@ -101,7 +113,7 @@ export default async function handler(req,context){
    if(now-user.seen>15000){
     data=await change(store,key,d=>{auth(d).seen=now;d.updated=now;return d})
    }
-   const info=({id,name,phone})=>({id,name,phone})
+   const info=({id,name,phone,nearby})=>({id,name,phone,nearby:nearby?.to===user.id&&now-nearby.time<90000?nearby:undefined})
    const items=data.items.filter(x=>now-x.time<hour&&visible(x,user))
    const changed=body.last!==items[0]?.id||body.count!==items.length
    return reply({me:info(user),devices:data.members.filter(x=>x.id===user.id||now-x.seen<40000).map(info),

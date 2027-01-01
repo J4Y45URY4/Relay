@@ -24,6 +24,20 @@ window.RelayDirect=({$,name,phone,render,show,modal,toast,copy,drainUploads})=>{
  let timer,sequence=0,uploading=false
  const downloads=new Map()
  const seen=new Set()
+ let hosted=[],localItems=[]
+ const nearby=require('./nearby')({$,api,state,show,modal,toast,record,sync,random})
+ function refreshItems(){
+  state.items=[...localItems,...hosted].sort((a,b)=>b.time-a.time)
+  for(const item of state.items)if(downloads.has(item.id))item.url=downloads.get(item.id).url
+  render()
+  bindDownloads()
+ }
+ function record(fields,file,key){
+  const item={...fields,id:random(),time:Date.now(),nearby:true}
+  if(file)downloads.set(item.id,{url:URL.createObjectURL(file),key})
+  localItems.unshift(item)
+  refreshItems()
+ }
  let initialized=false
  async function api(action,body={},signal){
   const binary=body instanceof Uint8Array
@@ -45,18 +59,19 @@ window.RelayDirect=({$,name,phone,render,show,modal,toast,copy,drainUploads})=>{
   if(!session)return
   const run=++sequence
   try{
-   const result=await api('state',{last:state.items[0]?.id,count:state.items.length})
+   const result=await api('state',{last:hosted[0]?.id,count:hosted.length})
    if(sequence!==run)return
-   Object.assign(state,result)
+   state.me=result.me;state.devices=result.devices
+   if(result.items)hosted=result.items
    $('.status').classList.remove('offline')
    $('#status').textContent='Connected'
-   if(!result.items){initialized=true;render();return}
+   localItems=localItems.filter(item=>Date.now()-item.time<3600000).slice(0,100)
+   refreshItems()
+   nearby.update()
+   if(!result.items){initialized=true;return}
    for(const [id,d] of downloads){
     if(!state.items.some(x=>x.id===id)){URL.revokeObjectURL(d.url);release(d.key);downloads.delete(id)}
    }
-   for(const item of state.items)if(downloads.has(item.id))item.url=downloads.get(item.id).url
-   render()
-   bindDownloads()
    const latest=state.items.find(x=>x.from==='shortcut'&&!seen.has(x.id))
    for(const x of state.items)seen.add(x.id)
    if(initialized&&latest&&localStorage.getItem(autoKey)==='yes'){
@@ -73,7 +88,7 @@ window.RelayDirect=({$,name,phone,render,show,modal,toast,copy,drainUploads})=>{
  async function enter(pin){
   const next=await api(pin?'join':'create',{pin,name,phone})
   session=next
-  state.items=[];seen.clear();initialized=false
+  hosted=[];localItems=[];state.items=[];seen.clear();initialized=false
   localStorage.setItem(storage,JSON.stringify(next))
   localStorage.removeItem(autoKey)
   history.replaceState(null,'','/')
@@ -105,6 +120,7 @@ window.RelayDirect=({$,name,phone,render,show,modal,toast,copy,drainUploads})=>{
   clearOld()
  }
  async function pair(){
+  if(nearby.active()||nearby.waiting())return toast('End Nearby before switching rooms')
   if(!session)return join()
   show('<h2>Add device</h2><button id="joinRoom">Enter a PIN</button><div id="pairInfo">Creating invite…</div>')
   $('#joinRoom').onclick=()=>join()
@@ -130,7 +146,8 @@ window.RelayDirect=({$,name,phone,render,show,modal,toast,copy,drainUploads})=>{
    $('#rotate').onclick=async()=>{await api('rotate');await shortcut()}
   }catch{toast('Could not open clipboard setup')}
  }
- async function file(file,to){
+ async function file(file,to,route){
+  if(route)return nearby.sendFile(file,to)
   const upload=random(),controller=new AbortController(),signal=controller.signal
   const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},true,['encrypt'])
   const fileKey=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey('raw',key))))
@@ -231,9 +248,9 @@ window.RelayDirect=({$,name,phone,render,show,modal,toast,copy,drainUploads})=>{
  }
  document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(timer);else sync()})
  window.addEventListener('pagehide',e=>{if(!e.persisted)for(const d of downloads.values())release(d.key)})
- return {state,start,pair,shortcut,file,join,
-  ready(){if(!session)toast('Still connecting. Please try again.');return !!session},
+ return {state,start,pair,shortcut,file,join,nearby:nearby.active,
+  ready(){if(nearby.waiting()){toast('Waiting for the other device to connect');return false}if(!session)toast('Still connecting. Please try again.');return !!session},
   async rename(value){await api('rename',{name:value});await sync()},
-  async text(text,to){await api('text',{text,to});sync()}
+  async text(text,to){if(nearby.active())return nearby.sendText(text);await api('text',{text,to});sync()}
  }
 }

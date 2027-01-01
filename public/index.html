@@ -16,7 +16,7 @@
 </div><input type="file" id="picker" multiple hidden></div>
 <div id="clip" hidden><h1>Clipboard</h1><textarea placeholder="Paste text or a link here…" maxlength="45000" aria-label="Text to share"></textarea><div class="row"><button id="setup">iPhone → Windows setup</button><button class="primary" id="send" data-icon="send">Send text</button></div></div>
 <div id="progress" hidden><span></span><progress max="1"></progress><button id="cancel">Cancel</button></div>
-<label class="target">Send to <select id="target"><option value="">All devices</option></select></label>
+<div class="routes"><label class="target">Send to <select id="target"><option value="">All devices</option></select></label><button id="nearby" hidden>Nearby</button></div>
 <section class="history" hidden><div class="row"><h2>Recent activity</h2><small>Last hour</small></div><div id="items"></div></section>
 </section>
 <section class="hero"><div class="dock"><div id="devices"></div><button id="pair" data-icon="plus">Add device</button></div></section>

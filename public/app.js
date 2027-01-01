@@ -172,7 +172,7 @@ function render(){
  $('#items').innerHTML=items.map((x,i)=>{
  const info=x.from===me.id?'To '+(x.target||'all devices'):'From '+x.sender
  const time=new Date(x.time).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
- return '<div class="entry">'+icon(x.text?'clip':'folder')+'<div>'+esc(x.text||x.name)+'<small>'+esc(info)+' · '+time+(x.size!=null?' · '+size(x.size):'')+(x.copied===true?' · Copied to Windows':x.copied===false?' · Copy failed':'')+'</small></div>'+(x.text?'<button data-copy="'+i+'">Copy</button>':'<a download="'+esc(x.name)+'" '+(direct?'data-hosted="'+x.id+'" ':'')+'href="'+(x.url||(direct?'#':'/file?id='+x.id))+'">Save</a>')+'</div>'
+ return '<div class="entry">'+icon(x.text?'clip':'folder')+'<div>'+esc(x.text||x.name)+'<small>'+esc(info)+(x.nearby?' · Nearby':'')+' · '+time+(x.size!=null?' · '+size(x.size):'')+(x.copied===true?' · Copied to Windows':x.copied===false?' · Copy failed':'')+'</small></div>'+(x.text?'<button data-copy="'+i+'">Copy</button>':'<a download="'+esc(x.name)+'" '+(direct?'data-hosted="'+x.id+'" ':'')+'href="'+(x.url||(direct?'#':'/file?id='+x.id))+'">Save</a>')+'</div>'
  }).join('')||'<div class="empty">'+icon('clock')+'Your shared files and text will appear here.</div>'
  $('#items').querySelectorAll('button').forEach(b=>b.onclick=()=>copy(items[b.dataset.copy].text))
 }
@@ -217,7 +217,7 @@ $('#settings').onclick=()=>{
 }
 function tab(clip,activity=false){
  $('.history').hidden=!activity
- $('.target').hidden=activity
+ $('.routes').hidden=activity
  if(activity)$('#activity').classList.remove('unread')
  for(const [i,id] of ['files','clipboard','activity'].entries()){
   const selected=i===(activity?2:clip?1:0)
@@ -323,13 +323,13 @@ const pendingFiles=[]
 function upload(files,to=$('#target').value){
  if(!files.length)return
  if(!state?.me?.id)return toast('Still connecting. Please paste again when connected.')
- pendingFiles.push({files,to})
+ pendingFiles.push({files,to,route:direct?.nearby()})
  if(!$('#progress').hidden)return toast('Queued '+files.length+' more file(s)')
  drainUploads()
 }
 async function drainUploads(){
  if(!pendingFiles.length||!$('#progress').hidden)return
- const {files,to}=pendingFiles.shift()
+ const {files,to,route}=pendingFiles.shift()
  const bar=$('#progress')
  if(!bar.hidden||!files.length)return
  if(direct&&!direct.ready(to))return
@@ -340,7 +340,7 @@ async function drainUploads(){
  for(const file of files){
  $('#progress span').textContent=file.name
  $('progress').value=0
- if(direct){await direct.file(file,to);continue}
+ if(direct){await direct.file(file,to,route);continue}
  await new Promise((resolve,reject)=>{
  const req=new XMLHttpRequest()
  req.open('POST','/file?to='+to+'&name='+encodeURIComponent(file.name))

@@ -2,6 +2,14 @@
 
 Share files and text from [Relay on Netlify](https://relayshare.netlify.app/) or run the original LAN server locally.
 
+## Fast sharing on the same Wi-Fi
+
+Pair both devices using **Add device** as described below. On the Files tab choose the recipient and tap **Nearby → Request connection**. On the second device choose **Accept nearby** and confirm. The Nearby button turns green when connected. Both devices must keep Relay open. Save received files from Activity before leaving. Tap the green button to disconnect.
+
+Nearby uses a direct WebRTC data channel. Netlify coordinates the connection, but the file and text payloads stay between the two browsers. Some networks block local connections. Use hosted sharing when devices cannot connect directly or you want downloads after the sender leaves.
+
+The Paste button can read screenshots in supported browsers. Use Ctrl+V or ⌘V for files copied from a file manager. If prompted, allow clipboard access or use the paste box. Text is placed in a draft. Files are sent immediately or queued if a transfer is active.
+
 ## Hosted sharing
 
 1. Open Relay on one device and choose **Add device**. Scan the QR code on another device, or open Relay there and select **Add device → Enter a PIN**. The six-digit PIN is single use and expires in five minutes.

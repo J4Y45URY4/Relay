@@ -1,9 +1,10 @@
 // A dedicated worker keeps synchronous disk writes off the UI thread.
 let handle, writer, directory, key, size, count=0
-let pending=[], pendingSize=0, fallback=[]
+let pending=[], pendingSize=0, fallback=[],stream=false
 async function begin(msg){
  key=msg.key
  size=msg.size
+ stream=msg.stream===true
  if(navigator.storage?.getDirectory && self.FileSystemFileHandle?.prototype.createSyncAccessHandle){
   directory=await (await navigator.storage.getDirectory()).getDirectoryHandle('relay-inbox',{create:true})
   handle=await directory.getFileHandle(key,{create:true})
@@ -44,7 +45,7 @@ self.onmessage=async({data})=>{
   if(!(data instanceof ArrayBuffer)||!data.byteLength||count+pendingSize+data.byteLength>size)throw Error('Invalid block')
   pending.push(data)
   pendingSize+=data.byteLength
-  flush();postMessage({type:"written",count})
+  if(!stream||pendingSize>=512*1024){flush();postMessage({type:"written",count})}
  }catch{
   await discard().catch(()=>{})
   postMessage({type:'failed'})
