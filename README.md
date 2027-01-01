@@ -1,6 +1,20 @@
 # Relay
 
-Share files and text between computers, iPhones, and Android devices on the same local network. Run Relay on one computer and open it in a browser on each device. Files travel through the host computer without cloud storage or server-side compression.
+Share files and text between computers, iPhones, and Android devices. Use [Relay in your browser](https://relayshare.netlify.app/) without installing a server, or run the local Windows version for Back Tap clipboard integration.
+
+## Direct sharing on Netlify
+
+1. Open Relay and choose **Add device**. Scan the QR code on the second device or send the private invitation link to it. Choose **Connect** on the second browser. Each invite works once and expires in two minutes.
+2. Keep both tabs open and in the foreground. Choose a recipient and send files or text. **All devices** means browsers directly connected to this tab.
+3. Open **Activity** on the receiving device and save the file before closing or reloading. Pair again after a reload.
+
+The Netlify function exchanges encrypted WebRTC connection descriptions. The invitation key stays in the link fragment. Anyone with the link can accept it, so keep it private. The peers learn each other’s network addresses. Google STUN helps discover reachable addresses. Files and text travel over a direct encrypted data channel. There is no TURN relay. Some VPNs, firewalls or isolated networks prevent direct connections. Try the same private Wi-Fi.
+
+The browser buffers received files in memory. The per-file limit is 512 MB and available memory may impose a lower limit. Activity is local to each tab and holds up to 100 shares for one hour. Background Windows clipboard access requires the local version below.
+
+For deployment, connect the repository root to Netlify. The build runs `npm run build`, publishes `dist`, and uses Netlify Functions and Blobs. Run `node test-direct.js https://relayshare.netlify.app` to check pairing, a binary transfer and text in the opposite direction using two Chrome sessions.
+
+## Local server mode
 
 ![Relay on desktop with file selection, paste and device pairing controls](docs/desktop.png)
 

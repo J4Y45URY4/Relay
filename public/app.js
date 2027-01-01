@@ -196,6 +196,7 @@ async function join(pin){
  joining=false;refresh()
 }
 async function refresh(){
+ if(direct)return
  if(joining)return
  try{
  state=await api('state')
@@ -206,7 +207,8 @@ async function refresh(){
  $('.status').classList.add('offline');$('#status').textContent='Reconnecting'
  }
 }
-refresh();setInterval(refresh,2000)
+const direct=window.RelayDirect?.({$,name,phone,render,show,modal,toast,copy})
+if(!direct){refresh();setInterval(refresh,2000)}
 function render(){
  const {devices,me,items}=state
  const peers=devices.filter(d=>d.id!==me.id)
@@ -238,7 +240,7 @@ function render(){
  $('#items').innerHTML=items.map((x,i)=>{
  const info=x.from===me.id?'To '+(x.target||'all devices'):'From '+x.sender
  const time=new Date(x.time).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
- return '<div class="entry">'+icon(x.text?'clip':'folder')+'<div>'+esc(x.text||x.name)+'<small>'+esc(info)+' · '+time+(x.size!=null?' · '+size(x.size):'')+(x.copied===true?' · Copied to Windows':x.copied===false?' · Copy failed':'')+'</small></div>'+(x.text?'<button data-copy="'+i+'">Copy</button>':'<a download href="/file?id='+x.id+'">Save</a>')+'</div>'
+ return '<div class="entry">'+icon(x.text?'clip':'folder')+'<div>'+esc(x.text||x.name)+'<small>'+esc(info)+' · '+time+(x.size!=null?' · '+size(x.size):'')+(x.copied===true?' · Copied to Windows':x.copied===false?' · Copy failed':'')+'</small></div>'+(x.text?'<button data-copy="'+i+'">Copy</button>':'<a download="'+esc(x.name)+'" href="'+(x.url||'/file?id='+x.id)+'">Save</a>')+'</div>'
  }).join('')||'<div class="empty">'+icon('clock')+'Your shared files and text will appear here.</div>'
  $('#items').querySelectorAll('button').forEach(b=>b.onclick=()=>copy(items[b.dataset.copy].text))
 }
@@ -252,6 +254,7 @@ async function copy(text){
  }
 }
 async function pair(setup=false,index=0){
+ if(direct)return direct.pair()
  try{
  const p=await api('pair?i='+index)
  if(!p.urls.length)return show('<h2>Connect to Wi-Fi</h2>Connect the host PC to a local network and restart Relay.')
@@ -269,6 +272,11 @@ $('#pair').onclick=()=>pair()
 $('#setup').onclick=()=>pair(true)
 $('#settings').onclick=()=>{
  if(!state)return
+ if(direct){
+  show('<h2>Direct sharing</h2><form>Device name<input maxlength="32" required value="'+esc(state.me.name)+'"><button class="primary">Save</button></form><p>Keep both tabs open. Save received files before closing or refreshing. This tab keeps up to 100 items for an hour. Files are limited to 512 MB each.</p><p>Windows background clipboard access requires the local Relay app.</p>')
+  $('form').onsubmit=e=>{e.preventDefault();direct.rename($('article input').value);modal.close()}
+  return
+ }
  show('<h2>Settings</h2><form>Device name<input maxlength="32" required value="'+esc(state.me.name)+'"><button class="primary">Save</button></form><p>Relay keeps the latest 100 shares for up to one hour. Restarting the host clears history and changes the pairing PIN.</p><button id="guide">iPhone clipboard setup</button>')
  $('#guide').onclick=()=>pair(true)
  $('form').onsubmit=async e=>{e.preventDefault();await api('settings',{name:$('input:not([type=file])').value,auto:state.auto});modal.close();refresh()}
@@ -290,13 +298,19 @@ $('#files').onclick=()=>tab(false);$('#clipboard').onclick=()=>tab(true)
 $('#send').onclick=async()=>{
  const area=$('#clip textarea')
  if(!area.value)return area.focus()
+ if(direct&&!direct.ready($('#target').value))return
  const finish=fluid('send',$('#target').value)
- try{await api('text?to='+$('#target').value,{text:area.value});finish?.(true);area.value='';toast('Text shared');refresh()}catch{finish?.(false);toast('Could not share text')}
+ try{
+  if(direct)direct.text(area.value,$('#target').value)
+  else await api('text?to='+$('#target').value,{text:area.value})
+  finish?.(true);area.value='';toast('Text shared');refresh()
+ }catch(err){finish?.(false);toast(direct?err.message:'Could not share text')}
 }
-$('#browse').onclick=()=>$('#picker').click()
+$('#browse').onclick=()=>{if(!direct||direct.ready($('#target').value))$('#picker').click()}
 const pasteKeys=/Mac|iPhone|iPad/.test(navigator.platform)?'⌘V':'Ctrl+V'
 $('#paste').title='Paste files ('+pasteKeys+')'
 $('#paste').onclick=()=>{
+ if(direct&&!direct.ready($('#target').value))return
  if(!$('#progress').hidden)return toast('Wait for the current upload to finish')
  const hint=matchMedia('(pointer: coarse)').matches?'Touch and hold the box, then tap Paste.':'Press '+pasteKeys+' here or directly on the Files tab.'
  show('<h2>Paste files</h2><p>'+hint+' Pasted files will be sent to <b>'+esc($('#target').selectedOptions[0].textContent)+'</b>.</p><textarea id="pasteArea" aria-label="Paste files here" placeholder="Paste files or a screenshot"></textarea><p id="pasteNote" role="status"></p>')
@@ -326,6 +340,7 @@ window.ondrop=e=>{e.preventDefault();$('#drop').classList.remove('hover');upload
 async function upload(files){
  const bar=$('#progress'),to=$('#target').value
  if(!bar.hidden||!files.length)return
+ if(direct&&!direct.ready(to))return
  bar.hidden=false
  const finish=fluid('send',to)
  document.body.classList.add('sending')
@@ -333,6 +348,7 @@ async function upload(files){
  for(const file of files){
  $('#progress span').textContent=file.name
  $('progress').value=0
+ if(direct){await direct.file(file,to);continue}
  await new Promise((resolve,reject)=>{
  const req=new XMLHttpRequest()
  req.open('POST','/file?to='+to+'&name='+encodeURIComponent(file.name))
@@ -346,7 +362,7 @@ async function upload(files){
  refresh()
  }
  finish?.(true);toast('Files shared')
- }catch{finish?.(false);toast('Transfer interrupted')}
+ }catch(err){finish?.(false);toast(direct?err.message:'Transfer interrupted')}
  finally{bar.hidden=true;document.body.classList.remove('sending')}
 }
 
@@ -432,3 +448,9 @@ function paintFlow(now){
  if(flights.length)frame=requestAnimationFrame(paintFlow)
 }
 $('#toast').onclick=()=>{tab(false,true);toast("")}
+if(direct){
+ state=direct.state
+ $('#setup').hidden=true
+ $('#drop p').textContent='Add a device to share directly between browsers'
+ direct.start()
+}

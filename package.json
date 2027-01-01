@@ -5,7 +5,8 @@
   "main": "server.js",
   "scripts": {
     "test": "node test.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "build": "node build.js"
   },
   "keywords": [
     "file-sharing",
@@ -17,9 +18,11 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@netlify/blobs": "^11.1.15",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
     "playwright-core": "^1.66.1"
   },
   "repository": {
