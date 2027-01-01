@@ -1,231 +1,225 @@
 const QR=require('qrcode')
-const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
-const random=()=>crypto.randomUUID().replaceAll('-','')
-const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0))
-const base64=b=>btoa(String.fromCharCode(...b))
-const maxFile=512*1024*1024
-
-async function signal(id,action,data){
- const response=await fetch('/.netlify/functions/signal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action,data}),keepalive:action==='close'})
- if(!response.ok)throw Error([404,409,410].includes(response.status)?'Invite expired or already used. Create another invite.':'Pairing service unavailable. Try again.')
- return response.json()
+const random=()=>Array.from(crypto.getRandomValues(new Uint8Array(20)),x=>x.toString(16).padStart(2,'0')).join('')
+const chunkSize=3*1024*1024
+const pause=ms=>new Promise(done=>setTimeout(done,ms))
+const endpoint='/.netlify/functions/room?action='
+const storage='relay-room-v1'
+const autoKey='relay-auto-copy'
+const label=(id,n)=>new TextEncoder().encode(id+'-'+n)
+async function release(key){
+ if(!key)return
+ try{const root=await navigator.storage.getDirectory();await (await root.getDirectoryHandle('relay-inbox')).removeEntry(key)}catch{}
 }
-async function codec(secret){
- const key=await crypto.subtle.importKey('raw',bytes(secret),{name:'AES-GCM'},false,['encrypt','decrypt'])
- return {
-  async seal(desc){
-   const iv=crypto.getRandomValues(new Uint8Array(12))
-   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(desc)))
-   return base64(iv)+base64(new Uint8Array(data))
-  },
-  async read(value){
-   const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(value.slice(0,16))},key,bytes(value.slice(16)))
-   return JSON.parse(new TextDecoder().decode(raw))
+async function clearOld(){
+ try{
+  const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('relay-inbox')
+  for await(const [id,handle] of dir.entries()){
+   if((await handle.getFile()).lastModified<Date.now()-3600000)await release(id)
   }
- }
-}
-async function gather(pc,desc){
- await pc.setLocalDescription(desc)
- const until=Date.now()+4200
- while(pc.iceGatheringState!=='complete'&&Date.now()<until)await wait(80)
- return pc.localDescription
+ }catch{}
 }
 window.RelayDirect=({$,name,phone,render,show,modal,toast,copy})=>{
- const me={name,phone,id:random()}
- const state={me,items:[],devices:[me]}
- const peers=new Map()
- let invitation=null
- function update(){
-  state.devices=[me,...Array.from(peers.values(),p=>p.device)]
-  $('#status').textContent=peers.size?'Connected':'Direct sharing'
-  $('#drop p').textContent=peers.size?'Direct transfer · Keep both tabs open':'Add a device to share directly between browsers'
-  render()
- }
- function prune(){
-  while(state.items.length>100||state.items.at(-1)?.time<Date.now()-3600000){
-   const old=state.items.pop()
-   if(old.url)URL.revokeObjectURL(old.url)
-  }
- }
- function record(item){
-  state.items.unshift({...item,id:random(),time:Date.now()})
-  prune()
-  update()
- }
- function attach(pc,ch,session){
-  const device={name:'Device',id:random(),phone:false}
-  const peer={device,ch,pc,acks:new Set()}
-  let current=null
-  ch.binaryType='arraybuffer'
-  const send=msg=>ch.send(JSON.stringify(msg))
-  function disconnect(){
-   if(peers.delete(device.id)){update();toast(device.name+' disconnected')}
-   pc.close()
-  }
-  ch.onclose=disconnect
-  pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed')disconnect()}
-  ch.onopen=()=>{
-   if(invitation===session){invitation=null;modal.close()}
-   session.connected=true
-   send({type:'hello',name:me.name,phone})
-  }
-  ch.onmessage=event=>{
-   try{
-    if(typeof event.data!=='string'){
-     if(!current||!event.data.byteLength||(current.received+=event.data.byteLength)>current.size)throw Error()
-     current.parts.push(event.data)
-     return
-    }
-    const m=JSON.parse(event.data)
-    if(m.type==='hello'){
-     device.name=String(m.name).slice(0,32)||'Device'
-     device.phone=!!m.phone
-     peers.set(device.id,peer)
-     update()
-     return
-    }
-    if(!peers.has(device.id))throw Error()
-    const source={from:device.id,sender:device.name}
-    if(m.type==='text'&&typeof m.text==='string'&&m.text.length){
-     record({...source,text:m.text})
-    }else if(m.type==='file'&&Number.isSafeInteger(m.size)&&m.size>=0&&m.size<=maxFile){
-     current={name:String(m.name).slice(0,255),size:m.size,received:0,parts:[]}
-    }else if(m.type==='end'&&current&&current.received===current.size){
-     const {name,size,parts}=current
-     const url=URL.createObjectURL(new Blob(parts,{type:'application/octet-stream'}))
-     current=null
-     record({...source,name,size,url})
-     send({type:'ack',id:m.id})
-    }else if(m.type==='ack'&&peer.pending===m.id)peer.acks.add(m.id)
-    else if(m.type==='cancel')current=null
-    else throw Error()
-   }catch{disconnect()}
-  }
- }
- function stop(session){
-  if(session.connected)return
-  session.cancelled=true
-  session.pc.close()
-  if(session.owner)signal(session.id,'close').catch(()=>{})
-  if(invitation===session)invitation=null
- }
- modal.addEventListener('close',()=>{if(invitation&&!modal.open)stop(invitation)})
- window.addEventListener('pagehide',()=>{if(invitation)stop(invitation)})
- async function pair(link){
-  if(!window.RTCPeerConnection||!crypto.subtle)return show('<h2>Browser unavailable</h2><p>Open Relay over HTTPS in a browser with WebRTC support.</p>')
-  const owner=!link
-  const [id,secret]=link?link.split('.'):[random(),base64(crypto.getRandomValues(new Uint8Array(32)))]
-  const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]})
-  const session={owner,id,pc}
-  invitation=session
-  show('<h2>'+(owner?'Add device':'Connecting')+'</h2><p>Preparing an encrypted connection…</p>')
-  try{
-   const cipher=await codec(secret)
-   if(owner){
-    attach(pc,pc.createDataChannel('relay'),session)
-    const offer=await gather(pc,await pc.createOffer())
-    if(session.cancelled)return
-    await signal(id,'create',await cipher.seal(offer))
-    const url=location.origin+'/#join='+id+'.'+secret
-    const qr=await QR.toDataURL(url,{width:300,margin:2})
-    if(session.cancelled){stop(session);return}
-    show('<h2>Add device</h2><p>Scan with the other device or send it this private link. Keep both pages open.</p><img alt="Single-use invitation" src="'+qr+'"><button class="primary" id="invite">Copy invite link</button><p>One device per link. Expires in 2 minutes. Use the same Wi-Fi for best results.</p>')
-    $('#invite').onclick=async()=>{await copy(url);if($('#invite'))$('#invite').textContent='Link copied'}
-    let answer
-    const until=Date.now()+120000
-    while(Date.now()<until&&!session.cancelled){
-     await wait(1800)
-     if(session.cancelled)return
-     answer=(await signal(id,'poll')).answer
-     if(answer)break
-    }
-    if(!answer)throw Error('Invite expired. Create a new link.')
-    await pc.setRemoteDescription(await cipher.read(answer))
-    signal(id,'close').catch(()=>{})
-   }else{
-    pc.ondatachannel=e=>attach(pc,e.channel,session)
-    const {offer}=await signal(id,'open')
-    await pc.setRemoteDescription(await cipher.read(offer))
-    const answer=await gather(pc,await pc.createAnswer())
-    if(session.cancelled)return
-    await signal(id,'answer',await cipher.seal(answer))
-   }
-   const until=Date.now()+20000
-   while(!session.connected&&!session.cancelled&&Date.now()<until)await wait(200)
-   if(!session.connected)throw Error('No direct connection. Keep both pages open on the same Wi-Fi and try a fresh invite.')
-  }catch(err){
-   if(session.cancelled||session.connected)return
-   stop(session)
-   show('<h2>Could not connect</h2><p></p>')
-   $('article p').textContent=err.message
-  }
- }
- function targets(to){
-  const list=to?[peers.get(to)]:[...peers.values()]
-  if(!list.length||list.some(p=>p?.ch.readyState!=='open'))throw Error('Disconnected')
-  return list
- }
- function outgoing(to){return {from:me.id,sender:me.name,target:to?peers.get(to)?.device.name:'All devices'}}
- async function file(file,to){
-  if(file.size>maxFile)throw Error('File exceeds the 512 MB browser limit.')
-  const list=targets(to),id=random()
-  const send=data=>list.forEach(p=>p.ch.send(data))
-  let cancelled=false
-  $('#cancel').onclick=()=>{cancelled=true}
-  const check=()=>{if(cancelled||list.some(p=>p.ch.readyState!=='open'))throw Error('Transfer interrupted')}
-  try{
-   list.forEach(p=>p.pending=id)
-   send(JSON.stringify({type:'file',name:file.name,size:file.size}))
-   for(let offset=0;offset<file.size;){
-    check()
-    const until=Date.now()+30000
-    while(list.some(p=>p.ch.bufferedAmount>1024*1024)){
-     check()
-     if(Date.now()>until)throw Error('Connection stalled')
-     await wait(12)
-    }
-    const chunk=await file.slice(offset,offset+16384).arrayBuffer()
-    check()
-    send(chunk)
-    offset+=chunk.byteLength
-    $('progress').value=offset/file.size
-   }
-   send(JSON.stringify({type:'end',id}))
-   const deadline=Date.now()+30000
-   while(!list.every(p=>p.acks.has(id))){
-    check()
-    if(Date.now()>deadline)throw Error('Delivery unconfirmed')
-    await wait(60)
-   }
-   record({...outgoing(to),name:file.name,size:file.size,url:URL.createObjectURL(file)})
-  }catch(err){
-   for(const p of list)if(p.ch.readyState==='open')p.ch.send('{"type":"cancel"}')
+ const state={me:{id:'',name,phone},items:[],devices:[]}
+ let session=JSON.parse(localStorage.getItem(storage)||'null')
+ let timer,sequence=0,uploading=false
+ const downloads=new Map()
+ const seen=new Set()
+ let initialized=false
+ async function api(action,body={},signal){
+  const binary=body instanceof Uint8Array
+  const headers={'Content-Type':binary?'application/octet-stream':'application/json'}
+  if(session){headers['x-room']=session.room;headers['x-secret']=session.secret}
+  const response=await fetch(endpoint+action,{method:'POST',headers,body:binary?body:JSON.stringify(body),signal})
+  if(!response.ok){
+   const err=Error(response.status===429?'Too many requests. Wait a minute.':action==='join'?'PIN expired, already used or incorrect.':'Relay could not complete this request.')
+   err.status=response.status
    throw err
-  }finally{list.forEach(p=>{p.acks.delete(id);p.pending=null})}
+  }
+  return action.startsWith('get&')?response.arrayBuffer():response.json()
  }
- return {state,pair,file,
-  ready(to){if(!peers.size){pair();return false}if(to&&!peers.has(to)){toast('Select a connected device');return false}return true},
-  text(text,to){
-   const msg=JSON.stringify({type:'text',text})
-   if(new Blob([msg]).size>64000)throw Error('Send long text as a file')
-   targets(to).forEach(p=>p.ch.send(msg))
-   record({...outgoing(to),text})
-  },
-  rename(value){
-   me.name=value.trim().slice(0,32)||name
-   peers.forEach(p=>p.ch.send(JSON.stringify({type:'hello',name:me.name,phone})))
-   update()
-  },
-  start(){
-   update()
-   setInterval(()=>{prune();update()},30000)
-   if(location.hash.startsWith('#join=')){
-    const link=location.hash.slice(6)
-    history.replaceState(null,'','/')
-    show('<h2>Join device?</h2><p>Only join a device you trust. It can see your network address and send you files or text. Keep this tab open.</p><button class="primary" id="accept">Connect</button>')
-    $('#accept').onclick=()=>pair(link)
+ function schedule(){
+  clearTimeout(timer)
+  if(session&&!document.hidden)timer=setTimeout(sync,state.devices.length>1||localStorage.getItem(autoKey)==='yes'?4000:9000)
+ }
+ async function sync(){
+  if(!session)return
+  const run=++sequence
+  try{
+   const result=await api('state')
+   if(sequence!==run)return
+   Object.assign(state,result)
+   $('.status').classList.remove('offline')
+   $('#status').textContent='Connected'
+   for(const [id,d] of downloads){
+    if(!state.items.some(x=>x.id===id)){URL.revokeObjectURL(d.url);release(d.key);downloads.delete(id)}
+   }
+   for(const item of state.items)if(downloads.has(item.id))item.url=downloads.get(item.id).url
+   render()
+   bindDownloads()
+   const latest=state.items.find(x=>x.from==='shortcut'&&!seen.has(x.id))
+   for(const x of state.items)seen.add(x.id)
+   if(initialized&&latest&&localStorage.getItem(autoKey)==='yes'){
+    try{await navigator.clipboard.writeText(latest.text);toast('Copied to clipboard')}
+    catch{toast('Text received · Open Activity to copy')}
+   }
+   initialized=true
+  }catch(e){
+   if(sequence!==run)return
+   if(e.status===401){session=null;localStorage.removeItem(storage);return start()}
+   $('.status').classList.add('offline');$('#status').textContent='Reconnecting'
+  }finally{if(sequence===run)schedule()}
+ }
+ async function enter(pin){
+  const next=await api(pin?'join':'create',{pin,name,phone})
+  session=next
+  localStorage.setItem(storage,JSON.stringify(next))
+  localStorage.removeItem(autoKey)
+  history.replaceState(null,'','/')
+  modal.close()
+  await sync()
+ }
+ function join(pin=''){
+  show('<h2>Join a device</h2><p>Enter the six-digit PIN shown under Add device. Joining switches this browser to that shared room.</p><form><input required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="Enter PIN"><p id="error"></p><button class="primary">Join</button></form>')
+  $('article input').value=pin
+  $('article form').onsubmit=async e=>{
+   e.preventDefault()
+   const button=$('article form button')
+   button.disabled=true
+   try{await enter($('article input').value)}
+   catch(err){button.disabled=false;$('#error').textContent=err.message}
+  }
+ }
+ async function start(){
+  const match=location.hash.match(/^#join=(\d{6})$/)
+  if(match){
+   history.replaceState(null,'','/')
+   join(match[1])
+   modal.addEventListener('close',()=>{if(!session)start()},{once:true})
+   return
+  }
+  if(!session){
+   try{await enter()}catch{show('<h2>Unable to connect</h2><p>Check your network and reload Relay.</p>')}
+  }else await sync()
+  clearOld()
+ }
+ async function pair(){
+  if(!session)return join()
+  show('<h2>Add device</h2><button id="joinRoom">Enter a PIN</button><div id="pairInfo">Creating invite…</div>')
+  $('#joinRoom').onclick=()=>join()
+  try{
+   const {pin}=await api('invite')
+   const url=location.origin+'/#join='+pin
+   const qr=await QR.toDataURL(url,{width:320,margin:2})
+   if(!$('#pairInfo'))return
+   $('#pairInfo').innerHTML='<p>Scan this QR code or open Relay on the other device and choose Add device → Enter a PIN.</p><img alt="Room invite" src="'+qr+'"><code>'+pin+'</code><button id="invite">Copy invite link</button><p>Single use · 5 minutes. Joining gives access to shared activity.</p>'
+   $('#invite').onclick=async()=>{await copy(url);if($('#invite'))$('#invite').textContent='Link copied'}
+  }catch{if($('#pairInfo'))$('#pairInfo').textContent='Invite unavailable. Try again.'}
+ }
+ async function shortcut(){
+  try{
+   const {key,reader}=await api('shortcut')
+   const url=location.origin+endpoint+'clip&room='+session.room+'&key='+key
+   const qr=await QR.toDataURL(url,{width:340,margin:2})
+   show('<h2>iPhone clipboard</h2><p>Copy this private QR link on your iPhone. Anyone with it can send text to this browser.</p><img src="'+qr+'"><button id="link">Copy link</button><label><input id="auto" type="checkbox"> Copy incoming text while this tab is active</label><ol><li>In Shortcuts add Get Clipboard, then Get Text from Input.</li><li>Add Get Contents of URL with this link. Choose POST → JSON. Add a Text field named <b>text</b> with the previous Text output.</li><li>Assign the shortcut to Back Tap. Find received text in Activity.</li></ol><p>Browsers can block automatic copying. For background Ctrl+V use the Windows helper.</p><button id="receiver">Copy Windows helper code</button><button id="rotate">Revoke both codes</button>')
+   $('#link').onclick=()=>copy(url)
+   $('#auto').checked=localStorage.getItem(autoKey)==='yes'
+   $('#auto').onchange=e=>{localStorage.setItem(autoKey,e.target.checked?'yes':'no');schedule()}
+   $('#receiver').onclick=async()=>{await copy(session.room+'.'+reader);$('#receiver').textContent='Copied · Paste into Clipboard.cmd'}
+   $('#rotate').onclick=async()=>{await api('rotate');await shortcut()}
+  }catch{toast('Could not open clipboard setup')}
+ }
+ async function file(file,to){
+  const upload=random(),controller=new AbortController(),signal=controller.signal
+  const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},true,['encrypt'])
+  const fileKey=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey('raw',key))))
+  $('#cancel').onclick=()=>controller.abort()
+  uploading=true
+  try{
+   let next=0,done=0
+   async function part(){
+    while(next*chunkSize<file.size){
+     signal.throwIfAborted()
+     const n=next++,offset=n*chunkSize
+     const bytes=await file.slice(offset,offset+chunkSize).arrayBuffer()
+     const iv=crypto.getRandomValues(new Uint8Array(12))
+     const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:label(upload,n)},key,bytes)
+     const payload=new Uint8Array(ciphertext.byteLength+12)
+     payload.set(iv);payload.set(new Uint8Array(ciphertext),12)
+     await retry(()=>api('put&upload='+upload+'&n='+n,payload,signal),signal)
+     done+=bytes.byteLength
+     $('progress').value=done/file.size
+    }
+   }
+   await Promise.all([part(),part(),part()])
+   const {id}=await api('file',{upload,fileKey,to,name:file.name,size:file.size},signal)
+   downloads.set(id,{url:URL.createObjectURL(file)})
+   await sync()
+  }finally{controller.abort();uploading=false}
+ }
+ async function retry(fn,signal){
+  for(let attempt=0;;attempt++){
+   try{return await fn()}catch(e){
+    if(signal.aborted||attempt>=2||e.status<500)throw e
+    await pause(500*(attempt+1))
    }
   }
+ }
+ function bindDownloads(){
+  for(const link of document.querySelectorAll('#items a[data-hosted]')){
+   const item=state.items.find(x=>x.id===link.dataset.hosted)
+   if(item?.url){link.href=item.url;link.onclick=null;link.textContent='Save';continue}
+   if(item)link.onclick=e=>{e.preventDefault();download(item,link)}
+  }
+ }
+ async function download(item,link){
+  const bar=$('#progress')
+  if(uploading||!bar.hidden)return toast('Finish the active transfer first')
+  bar.hidden=false
+  $('progress').value=0
+  $('#progress span').textContent=item.name
+  const controller=new AbortController(),signal=controller.signal
+  $('#cancel').onclick=()=>controller.abort()
+  const worker=new Worker('/sink.js')
+  let resolve,reject
+  const receive=()=>new Promise((yes,no)=>{resolve=yes;reject=no})
+  worker.onmessage=e=>e.data.type==='failed'?reject(Error('Check available browser storage')):resolve(e.data)
+  worker.onerror=()=>reject(Error('Storage unavailable'))
+  signal.onabort=()=>reject(Error('Download cancelled'))
+  try{
+   let ready=receive()
+   worker.postMessage({type:'start',size:item.size,key:random()})
+   await ready
+   const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(item.fileKey),c=>c.charCodeAt(0)),'AES-GCM',false,['decrypt'])
+   for(let n=0;n*chunkSize<item.size;n++){
+    const bytes=await retry(()=>api('get&n='+n,{id:item.id},signal),signal)
+    const block=await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(bytes,0,12),additionalData:label(item.upload,n)},key,bytes.slice(12))
+    signal.throwIfAborted()
+    ready=receive()
+    worker.postMessage(block,[block])
+    await ready
+    $('progress').value=Math.min(1,(n+1)*chunkSize/item.size)
+   }
+   ready=receive()
+   worker.postMessage({type:'end'})
+   const result=await ready
+   const url=URL.createObjectURL(result.file)
+   downloads.set(item.id,{url,key:result.key})
+   item.url=url
+   link.href=url;link.onclick=null
+   bindDownloads()
+   link.click()
+   toast('Download ready · Tap Save again if needed')
+  }catch(err){
+   worker.postMessage({type:'cancel'})
+   toast(signal.aborted?'Download cancelled':err.message)
+  }finally{bar.hidden=true}
+ }
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(timer);else sync()})
+ window.addEventListener('pagehide',e=>{if(!e.persisted)for(const d of downloads.values())release(d.key)})
+ return {state,start,pair,shortcut,file,join,
+  ready(){return !!session},
+  async rename(value){await api('rename',{name:value});await sync()},
+  async text(text,to){await api('text',{text,to});await sync()}
  }
 }
 

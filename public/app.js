@@ -240,7 +240,7 @@ function render(){
  $('#items').innerHTML=items.map((x,i)=>{
  const info=x.from===me.id?'To '+(x.target||'all devices'):'From '+x.sender
  const time=new Date(x.time).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
- return '<div class="entry">'+icon(x.text?'clip':'folder')+'<div>'+esc(x.text||x.name)+'<small>'+esc(info)+' · '+time+(x.size!=null?' · '+size(x.size):'')+(x.copied===true?' · Copied to Windows':x.copied===false?' · Copy failed':'')+'</small></div>'+(x.text?'<button data-copy="'+i+'">Copy</button>':'<a download="'+esc(x.name)+'" href="'+(x.url||'/file?id='+x.id)+'">Save</a>')+'</div>'
+ return '<div class="entry">'+icon(x.text?'clip':'folder')+'<div>'+esc(x.text||x.name)+'<small>'+esc(info)+' · '+time+(x.size!=null?' · '+size(x.size):'')+(x.copied===true?' · Copied to Windows':x.copied===false?' · Copy failed':'')+'</small></div>'+(x.text?'<button data-copy="'+i+'">Copy</button>':'<a download="'+esc(x.name)+'" '+(direct?'data-hosted="'+x.id+'" ':'')+'href="'+(x.url||(direct?'#':'/file?id='+x.id))+'">Save</a>')+'</div>'
  }).join('')||'<div class="empty">'+icon('clock')+'Your shared files and text will appear here.</div>'
  $('#items').querySelectorAll('button').forEach(b=>b.onclick=()=>copy(items[b.dataset.copy].text))
 }
@@ -254,7 +254,7 @@ async function copy(text){
  }
 }
 async function pair(setup=false,index=0){
- if(direct)return direct.pair()
+ if(direct)return setup?direct.shortcut():direct.pair()
  try{
  const p=await api('pair?i='+index)
  if(!p.urls.length)return show('<h2>Connect to Wi-Fi</h2>Connect the host PC to a local network and restart Relay.')
@@ -273,8 +273,10 @@ $('#setup').onclick=()=>pair(true)
 $('#settings').onclick=()=>{
  if(!state)return
  if(direct){
-  show('<h2>Direct sharing</h2><form>Device name<input maxlength="32" required value="'+esc(state.me.name)+'"><button class="primary">Save</button></form><p>Keep both tabs open. Save received files before closing or refreshing. This tab keeps up to 100 items for an hour. Files are limited to 512 MB each.</p><p>Windows background clipboard access requires the local Relay app.</p>')
-  $('form').onsubmit=e=>{e.preventDefault();direct.rename($('article input').value);modal.close()}
+  show('<h2>Settings</h2><form>Device name<input maxlength="32" required value="'+esc(state.me.name)+'"><button class="primary">Save</button></form><p>Your room keeps the latest 100 shares for one hour. Available storage and hosting quotas apply.</p><p>Windows background clipboard access requires the local helper.</p><button id="guide">iPhone clipboard setup</button><button id="leave">Leave room</button>')
+  $('#guide').onclick=()=>direct.shortcut()
+  $('#leave').onclick=()=>{if(confirm('Leave this room and start a new one? You will need another invite to rejoin.')){localStorage.removeItem('relay-room-v1');location.reload()}}
+  $('form').onsubmit=e=>{e.preventDefault();direct.rename($('article input').value).catch(()=>toast('Could not rename device'));modal.close()}
   return
  }
  show('<h2>Settings</h2><form>Device name<input maxlength="32" required value="'+esc(state.me.name)+'"><button class="primary">Save</button></form><p>Relay keeps the latest 100 shares for up to one hour. Restarting the host clears history and changes the pairing PIN.</p><button id="guide">iPhone clipboard setup</button>')
@@ -301,7 +303,7 @@ $('#send').onclick=async()=>{
  if(direct&&!direct.ready($('#target').value))return
  const finish=fluid('send',$('#target').value)
  try{
-  if(direct)direct.text(area.value,$('#target').value)
+  if(direct)await direct.text(area.value,$('#target').value)
   else await api('text?to='+$('#target').value,{text:area.value})
   finish?.(true);area.value='';toast('Text shared');refresh()
  }catch(err){finish?.(false);toast(direct?err.message:'Could not share text')}
@@ -450,7 +452,8 @@ function paintFlow(now){
 $('#toast').onclick=()=>{tab(false,true);toast("")}
 if(direct){
  state=direct.state
- $('#setup').hidden=true
- $('#drop p').textContent='Add a device to share directly between browsers'
+ $('#setup').hidden=false
+ $('#drop p').textContent='Share files in original quality'
  direct.start()
 }
+

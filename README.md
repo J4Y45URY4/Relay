@@ -1,21 +1,22 @@
 # Relay
 
-Share files and text between computers, iPhones, and Android devices. Use [Relay in your browser](https://relayshare.netlify.app/) without installing a server, or run the local Windows version for Back Tap clipboard integration.
+Share files and text from [Relay on Netlify](https://relayshare.netlify.app/) or run the original LAN server locally.
 
-## Direct sharing on Netlify
+## Hosted sharing
 
-1. Open Relay and choose **Add device**. Scan the QR code on the second device or send the private invitation link to it. Choose **Connect** on the second browser. Each invite works once and expires in two minutes.
-2. Keep both tabs open and in the foreground. Choose a recipient and send files or text. **All devices** means browsers directly connected to this tab.
-3. Open **Activity** on the receiving device and save the file before closing or reloading. Pair again after a reload.
+1. Open Relay on one device and choose **Add device**. Scan the QR code on another device, or open Relay there and select **Add device → Enter a PIN**. The six-digit PIN is single use and expires in five minutes.
+2. Choose **All devices** or a connected device, then drop, paste or select files. The sender can leave once the upload completes. Open **Activity → Save** on the receiver. Keep the receiving tab open while downloading. If a browser blocks automatic downloads, tap Save again.
+3. Use **Clipboard** to share text. See [iPhone and Windows setup](docs/iphone-shortcut.md) to send text with Back Tap.
 
-The Netlify function exchanges encrypted WebRTC connection descriptions. The invitation key stays in the link fragment. Anyone with the link can accept it, so keep it private. The peers learn each other’s network addresses. Google STUN helps discover reachable addresses. Files and text travel over a direct encrypted data channel. There is no TURN relay. Some VPNs, firewalls or isolated networks prevent direct connections. Try the same private Wi-Fi.
+Relay keeps up to 100 shares accessible for an hour. All devices includes later arrivals. Device credentials stay in browser storage. Use only trusted devices and keep invitations private. Inactive rooms expire after about 24 hours. **Settings → Leave room** switches to a fresh room.
 
-The browser buffers received files in memory. The per-file limit is 512 MB and available memory may impose a lower limit. Activity is local to each tab and holds up to 100 shares for one hour. Background Windows clipboard access requires the local version below.
+There is no fixed Relay file-size cutoff. Files are split into 3 MiB parts and encrypted with AES-GCM before upload. Netlify Blobs stores the parts and the authorized room metadata, including the file key. The service can access the content. Clipboard text is stored as text. This is not end-to-end encryption. A scheduled function removes expired data every 15 minutes. Avoid sensitive content.
 
-For deployment, connect the repository root to Netlify. The build runs `npm run build`, publishes `dist`, and uses Netlify Functions and Blobs. Run `node test-direct.js https://relayshare.netlify.app` to check pairing, a binary transfer and text in the opposite direction using two Chrome sessions.
+Downloads use temporary browser storage where supported, with an in-memory fallback. Available space, browser limits, connectivity, Netlify requests, storage and bandwidth quotas still apply. Hosted transfers and polling consume Netlify usage. Check plan usage before sharing very large files or distributing the site widely.
+
+Deploy from the repository root using the included Netlify configuration. Run npm run build for the hosted client. Netlify Functions and Blobs provide room state and storage. Use node test-direct.js https://relayshare.netlify.app for a live browser test. The test transfers a random file and leaves temporary activity in a dedicated test room.
 
 ## Local server mode
-
 ![Relay on desktop with file selection, paste and device pairing controls](docs/desktop.png)
 
 > **Use a trusted private network.** Relay uses unencrypted HTTP. Anyone able to intercept local traffic could read transfers or capture access credentials. Keep the server off the public internet.
@@ -79,3 +80,4 @@ Relay preserves the bytes the browser supplies. To avoid photo conversion by a m
 The Node HTTP server in [server.js](server.js) manages pairing, access checks, temporary files, and the optional Windows clipboard receiver. The browser client in [public](public/) uses JavaScript, CSS and Canvas. It respects the system reduced-motion preference. No build step is required.
 
 Run `npm test` after `npm ci` with Google Chrome installed, port 4783 available, and a local network interface active. The [Playwright tests](test.js) use separate desktop and phone-sized browser sessions. They check pairing, download authorization, byte-for-byte transfers, multi-file paste, private shortcut routing, and liquid motion. Tests use a temporary secret and leave the system clipboard untouched. Verify Back Tap and Windows clipboard access separately on physical devices.
+

@@ -2,7 +2,13 @@
 
 Copy text on your iPhone, double-tap the back of the phone, then press **Ctrl+V** on Windows. The double tap runs an Apple shortcut. Copying alone does not start it.
 
-## Enable the Windows receiver
+## Hosted version
+
+On the Windows laptop open [hosted Relay](https://relayshare.netlify.app/) and choose **Clipboard → iPhone → Windows setup**. Copy the private QR link on your iPhone and follow **Build the shortcut** below. Hosted text is available in Activity for up to an hour. The optional automatic copy switch requires an active tab and browser clipboard permission.
+
+For background Ctrl+V on Windows, install Node.js 22 or newer and open **Clipboard.cmd** from the repository. In the setup dialog select **Copy Windows helper code**, paste it into the helper, and press Enter. Keep that window running. It checks for new shortcut text every few seconds, even after the browser closes. This uses Netlify requests. Close the window to stop. The helper code grants read access to the latest incoming shortcut text. Keep both codes private and use **Revoke both codes** if exposed.
+
+## Local server version
 
 1. [Start Relay](../README.md#quick-start) on Windows. Keep the server running and connect the iPhone to the same trusted network.
 2. On the laptop, open [localhost:4782](http://localhost:4782) and choose **Clipboard → iPhone → Windows setup**.
@@ -43,3 +49,4 @@ The laptop browser can now be closed while the server stays running. If Activity
 ## Replace a private link
 
 If you shared a screenshot containing the full URL, stop Relay, delete only `.relay.json` in the project folder, and restart. This resets the automatic copying preference and generates a new private link. Enable copying again and replace the URL in Shortcuts. Turning off automatic copying alone leaves the link able to submit text to Relay.
+

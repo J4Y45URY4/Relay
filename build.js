@@ -1,6 +1,7 @@
 const fs=require('node:fs')
 fs.mkdirSync('dist',{recursive:true})
 for(const asset of ['style.css','app.js'])fs.copyFileSync('public/'+asset,'dist/'+asset)
+fs.copyFileSync('sink.js','dist/sink.js')
 const html=fs.readFileSync('public/index.html','utf8')
 fs.writeFileSync('dist/index.html',html.replace('<script defer','<script defer src="/direct.js"></script><script defer'))
 require('esbuild').buildSync({entryPoints:['direct.js'],bundle:true,minify:true,outfile:'dist/direct.js'})
