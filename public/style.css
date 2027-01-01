@@ -131,3 +131,6 @@ main{min-height:calc(100svh - 143px)}
 #pasteArea{height:88px;text-align:center;resize:none;margin:0}
 #pasteNote{min-height:22px;margin-bottom:0}
 @media(max-width:370px){.file-actions button#paste,.file-actions .primary{padding:14px 16px;font-size:14px}}
+@media(max-width:850px){
+ body:has(#nl-badge-frame) .hero{padding-bottom:86px}
+}
