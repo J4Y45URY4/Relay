@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#070914"><title>Relay • Device sharing</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script></head>
+<body>
+<canvas id="sky" aria-hidden="true"></canvas>
+<header><strong><svg width="37" height="37" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="4.4" stroke-linecap="round"><path d="M3 24Q3 9 18 9H29L23 3M37 16Q37 31 22 31H11L17 37M12 20H28"/></svg>Relay</strong>
+<nav class="tabs"><button id="files" class="active" data-icon="folder">Files</button><button id="clipboard" data-icon="clip">Clipboard</button><button id="activity" data-icon="clock">Activity</button></nav>
+<div class="status"><i></i><span id="status">Connecting</span></div><button id="settings" class="round" aria-label="Settings" data-icon="settings"></button></header>
+<main>
+<section class="card">
+<div id="drop">
+<div class="folder" aria-hidden="true"><div class="back"></div><div class="paper"><span></span><span></span><span></span></div><div class="photo"><svg viewBox="0 0 80 64"><circle cx="23" cy="20" r="8" fill="#fff2bf"/><path d="M0 49L28 30L56 55L80 40V64H0" fill="#bdcfff"/><path d="M0 62L54 21L80 45V64H0" fill="#fff"/></svg></div><div class="glass"><svg viewBox="0 0 40 40"><path d="M20 33V8M9 19L20 8L31 19" fill="none" stroke="white" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div>
+<h1>Drop files here</h1><p>Share files in original quality</p>
+<div class="file-actions">
+<button class="primary" id="browse" data-icon="plus">Choose files</button>
+<button id="paste" data-icon="clip" aria-keyshortcuts="Control+V Meta+V">Paste</button>
+</div><input type="file" id="picker" multiple hidden></div>
+<div id="clip" hidden><h1>Clipboard</h1><textarea placeholder="Paste text or a link here…" maxlength="45000" aria-label="Text to share"></textarea><div class="row"><button id="setup">iPhone → Windows setup</button><button class="primary" id="send" data-icon="send">Send text</button></div></div>
+<div id="progress" hidden><span></span><progress max="1"></progress><button id="cancel">Cancel</button></div>
+<label class="target">Send to <select id="target"><option value="">All devices</option></select></label>
+<section class="history" hidden><div class="row"><h2>Recent activity</h2><small>Last hour</small></div><div id="items"></div></section>
+</section>
+<section class="hero"><div class="dock"><div id="devices"></div><button id="pair" data-icon="plus">Add device</button></div></section>
+</main>
+<dialog><button id="close" aria-label="Close" class="round" data-icon="close"></button><article></article></dialog><div id="toast" role="status"></div>
+</body></html>

@@ -1,0 +1,30 @@
+{
+  "name": "relay-lan",
+  "version": "1.0.0",
+  "description": "Share files and text across phones and computers on the same Wi-Fi. Pair by QR code or PIN, paste files directly, and send iPhone clipboard text to Windows with Back Tap.",
+  "main": "server.js",
+  "scripts": {
+    "test": "node test.js",
+    "start": "node server.js"
+  },
+  "keywords": [
+    "file-sharing",
+    "clipboard",
+    "lan",
+    "ios-shortcuts"
+  ],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/J4Y45URY4/Relay.git"
+  },
+  "private": true
+}
