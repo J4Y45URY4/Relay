@@ -43,19 +43,29 @@ if(!base)throw Error('Pass the deployed Relay URL')
   console.log('Uploaded')
   await a.close()
   await b.reload()
-  await b.click('#activity')
+  await b.click('#activity');await b.waitForSelector('.entry a')
   const [download]=await Promise.all([b.waitForEvent('download'),b.click('.entry a')])
   const hash=createHash('sha256')
   for await(const chunk of await download.createReadStream())hash.update(chunk)
   assert.equal(hash.digest('hex'),createHash('sha256').update(bytes).digest('hex'))
-  console.log('Paired')
+
   await b.click('#clipboard')
   await b.click('#setup')
   await b.waitForSelector('#link')
+  const received=await b.evaluate(async()=>{
+   const {room,secret}=JSON.parse(localStorage.getItem('relay-room-v1'))
+   const endpoint='/.netlify/functions/room?action='
+   const call=async(action,token,body={})=>fetch(endpoint+action,{method:'POST',headers:{'Content-Type':'application/json','x-room':room,'x-secret':token},body:JSON.stringify(body)})
+   const {key,reader}=await (await call('shortcut',secret)).json()
+   await call('clip&room='+room+'&key='+key,'',{text:'Back Tap test'})
+   const data=await (await call('latest',reader)).json()
+   await call('rotate',secret)
+   return data.text==='Back Tap test'&&(await call('latest',reader)).status===401
+  })
+  assert.ok(received)
   console.log('Hosted PIN, text, encrypted multi-part download after sender exit and clipboard setup passed')
  }catch(e){
   for(const page of [a,b])if(!page.isClosed())console.log(await page.locator('#status,#toast,#error').allTextContents())
   throw e
  }finally{await browser.close()}
 })().catch(e=>{console.error(e.message);process.exitCode=1})
-

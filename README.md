@@ -81,3 +81,5 @@ The Node HTTP server in [server.js](server.js) manages pairing, access checks, t
 
 Run `npm test` after `npm ci` with Google Chrome installed, port 4783 available, and a local network interface active. The [Playwright tests](test.js) use separate desktop and phone-sized browser sessions. They check pairing, download authorization, byte-for-byte transfers, multi-file paste, private shortcut routing, and liquid motion. Tests use a temporary secret and leave the system clipboard untouched. Verify Back Tap and Windows clipboard access separately on physical devices.
 
+
+Run node test-storage.js to check the 513 MiB browser download path using local test data without any hosted file traffic.
